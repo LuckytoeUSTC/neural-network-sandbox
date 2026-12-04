@@ -51,6 +51,16 @@ Rate model 将连接压成连续数组，减少 RK4 各阶段的边对象解构�
 
 ## 构建离线包
 
+### 网站与正式发布同步
+
+Pages 地址为 https://luckytoeustc.github.io/neural-network-sandbox/ 。网站直接解压最新正式 Release 的 `neural-network-sandbox-offline.zip`，不从开发中的 `dist/` 重新构建。ZIP 的 SHA-256 和包内每个文件的哈希均通过后才部署，网页与离线完整版文件保持一致。
+
+发布顺序：提交源码和版本号 → 构建并检查完整包、轻量包 → 创建 draft Release → 上传两个 ZIP 和 `SHA256SUMS.txt` → 将 Release 正式发布并设为 latest。外部校验文件每行格式为 `SHA256  文件名`。上传完成之前保持 draft，避免网站同步时缺少文件。
+
+`.github/workflows/pages.yml` 在正式发布时自动同步，预发布和普通源码提交不会更新网站。工作流始终选择 GitHub 标记的 latest 正式版，因此补发旧版不会意外回退网站；旧 Release 和资产不删除、不覆盖。首次部署或重试可在 Actions 中手动运行 `Publish latest release to Pages`。部署失败时原网站继续可用，修复后重跑该工作流。
+
+如果将来由另一条 Actions 工作流用默认 `GITHUB_TOKEN` 创建 Release，GitHub 不会因此触发新的 release 工作流；届时须在发布流程中显式调用 Pages 部署，或使用允许触发工作流的凭据。目前通过网页或本地 `gh release` 正式发布即可触发。
+
 开发需要 Python 3（仅打包），浏览器测试需要 Node.js 和 Playwright：
 
 ```sh
