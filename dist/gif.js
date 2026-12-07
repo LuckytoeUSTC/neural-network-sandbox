@@ -117,12 +117,13 @@
       if (button.disabled) return;
       beforeStart?.(); button.disabled = true; button.setAttribute("aria-busy", "true");
       try {
+        const exportFilename = typeof filename === "function" ? filename() : filename;
         const planned = plan?.();
         const durationMs = planned?.duration ?? duration();
         const blob = await encode({ renderFrame, signal, fractions: planned?.fractions, duration: durationMs, frames: Math.min(180, Math.max(1, Math.round(durationMs / 50))), onProgress: fraction => { button.title = `Preparing GIF · ${Math.round(fraction * 100)}%`; } });
         signal?.throwIfAborted();
         const url = URL.createObjectURL(blob), link = document.createElement("a");
-        link.href = url; link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+        link.href = url; link.download = exportFilename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 10000);
       } catch (error) { if (error.name !== "AbortError") onError?.(error); }
       finally { button.disabled = false; button.removeAttribute("aria-busy"); button.title = "Download activity GIF"; }
     });

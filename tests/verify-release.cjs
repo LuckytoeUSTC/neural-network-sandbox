@@ -37,6 +37,12 @@ const { chromium } = require("playwright");
     await page.locator("#load-config").setInputFiles({ name: "experiment.json", mimeType: "application/json", buffer: Buffer.from(config) });
     await completed();
     assert.equal(await page.locator("#gain").inputValue(), gain);
+    await page.keyboard.press("p");
+    for (const layout of ["timing", "profiles"]) {
+      await page.locator(`[data-layout=${layout}]`).click();
+      await page.waitForFunction(() => document.querySelector(".nodes-card").dataset.layoutState === "settled");
+    }
+    await page.keyboard.press("Escape");
     await page.locator("button[data-view=methods]").click();
     for (const language of ["zh", "en"]) {
       await page.locator(`button[data-language=${language}]`).click();

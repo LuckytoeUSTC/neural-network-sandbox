@@ -1,10 +1,10 @@
 {
   "name": "neural-network-sandbox",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "description": "Offline neuroscience network sandbox",
   "scripts": {
-    "test": "node tests/verify.cjs && node tests/verify-recording.cjs",
+    "test": "node tests/verify.cjs && node tests/verify-recording.cjs && node tests/verify-layout.cjs && node tests/verify-erm.cjs && node tests/verify-response.cjs && node tests/verify-seeds.cjs && node tests/verify-response-upgrade.cjs",
     "test:release": "node tests/verify-release.cjs"
   },
   "devDependencies": {

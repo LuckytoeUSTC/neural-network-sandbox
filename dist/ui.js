@@ -2,6 +2,7 @@
   "use strict";
   const ns = "http://www.w3.org/2000/svg";
   const paths = {
+    search: ['circle:10,10,6', 'M14.5 14.5L21 21'],
     info: ['circle:12,12,9', 'M12 10v7', 'M12 7h.01'],
     table: ['M3 4h18v16H3z', 'M3 9h18M3 14h18M9 4v16'],
     download: ['M12 3v12m-4-4 4 4 4-4', 'M4 16v5h16v-5'],
@@ -27,6 +28,7 @@
     ,fit: ['M4 5v14M20 5v14', 'M8 8l-4 4 4 4M16 8l4 4-4 4M4 12h16']
     ,pin: ['M8 3h8l-1 7 4 4v2H5v-2l4-4-1-7', 'M12 16v6']
     ,unpin: ['M8 3h8l-1 7 4 4v2H5v-2l4-4-1-7', 'M12 16v6', 'M3 3l18 18']
+    ,backTop: ['M5 5h14', 'M12 21V9m-5 5 5-5 5 5']
   };
   function icon(name) {
     const svg = document.createElementNS(ns, "svg");
@@ -34,6 +36,22 @@
     svg.setAttribute("fill", "none"); svg.setAttribute("stroke", "currentColor");
     svg.setAttribute("stroke-width", "1.7"); svg.setAttribute("stroke-linecap", "round"); svg.setAttribute("stroke-linejoin", "round");
     svg.classList.add("ui-icon");
+    if (["edgesOverview","edgesSelected","edgesNone"].includes(name)) {
+      const vertices=Array.from({length:5},(_,i)=>[12+9*Math.cos(i*2*Math.PI/5-Math.PI/2),12+9*Math.sin(i*2*Math.PI/5-Math.PI/2)]);
+      let lines="";for(let i=0;i<5;i++)for(let j=i+1;j<5;j++)if(name!=="edgesNone"&&(name==="edgesOverview"||i===1||j===1))lines+=`<path d="M${vertices[i].join(" ")}L${vertices[j].join(" ")}" stroke-width="${i===1||j===1?1.6:.55}"/>`;
+      svg.innerHTML=`<g fill="none" stroke="currentColor">${lines}</g>${vertices.map(([x,y])=>`<circle cx="${x}" cy="${y}" r="1.5" fill="currentColor"/>`).join("")}`;return svg;
+    }
+    if (["responseRMS","uniformNodes"].includes(name)) {
+      const points=[[3,16],[9,6],[21,6],[15,16]],radii=name==="responseRMS"?[4.3,1.6,3,1.6]:[3,3,3,3];
+      svg.setAttribute("viewBox","-2 1 27 22");
+      svg.innerHTML=`<path d="M3 16L9 6L21 6L15 16ZM9 6L15 16" fill="none" stroke="currentColor" stroke-width="1.1"/>${points.map(([x,y],i)=>`<circle cx="${x}" cy="${y}" r="${radii[i]}" fill="var(--paper,#fafbf8)" stroke="currentColor" stroke-width="1.3"/>`).join("")}`;return svg;
+    }
+    if(name==="trimTail") {
+      svg.innerHTML='<path class="quiet-tail" d="M16 3H23V21H16Z" fill="none" stroke="none"/><path d="M1 18H4V5C6 5 5 18 16 18H23M16 3V21" fill="none" stroke="currentColor" stroke-width="1.5"/>';return svg;
+    }
+    if(name==="pointsOnly") {
+      svg.innerHTML='<circle cx="7" cy="11" r="1"/><circle cx="17" cy="12" r="1"/>';return svg;
+    }
     for (const path of paths[name] ?? paths.info) {
       if (path.startsWith("circle:")) {
         const shape = document.createElementNS(ns, "circle");
@@ -237,7 +255,57 @@
     };
   }
 
-  globalThis.NeuroUI = { playback, icon, infoButton, showInfo, iconize, bindInfo, closeInfo, speedControl, nextPlaybackSpeed, formatNeuronIds, parseNeuronIds, neuronInput };
+  function layoutControl(value, onChange, disabled = {}) {
+    const names = ["Preset", "Covariance", "Connectivity", "TimeFlow", "Multi-stimulus"], modes = ["preset", "covariance", "connectivity", "timing", "profiles"];
+    const last = modes.length - 1;
+    const root = document.createElement("div"); root.className = "layout-switch"; root.id = "nodes-layout";
+    const track = document.createElement("div"); track.className = "layout-track";
+    const thumb = document.createElement("span"); thumb.className = "layout-thumb"; thumb.setAttribute("aria-hidden", "true");
+    const input = document.createElement("input"); input.type = "range"; input.min = 0; input.max = last; input.step = .01;
+    input.id = "nodes-layout-range"; input.setAttribute("aria-label", "Node layout");
+    const labels = document.createElement("div"); labels.className = "layout-labels";
+    const blockedTip=document.createElement("span");blockedTip.className="layout-blocked-tip";blockedTip.role="status";blockedTip.popover="manual";blockedTip.hidden=true;
+    const blockedIndex=modes.findIndex(mode=>disabled[mode]);
+    const limit=blockedIndex>0?blockedIndex-.5:last;
+    const hideBlocked=()=>{if(blockedTip.matches(':popover-open'))blockedTip.hidePopover();blockedTip.hidden=true;};
+    const showBlocked=()=>{blockedTip.textContent=disabled[modes[blockedIndex]];blockedTip.hidden=false;root.style.setProperty("--layout-blocked-position",blockedIndex);blockedTip.showPopover();const r=buttons[blockedIndex].getBoundingClientRect(),box=blockedTip.getBoundingClientRect();blockedTip.style.left=`${Math.max(8,Math.min(innerWidth-box.width-8,r.left+r.width/2-box.width/2))}px`;blockedTip.style.top=`${Math.max(8,r.top-box.height-8)}px`;};
+    let selected = Math.max(0, modes.indexOf(value));
+    const buttons = names.map((name, index) => {
+      const button = document.createElement("button"); button.type = "button"; button.textContent = name;
+      button.dataset.layout = modes[index]; button.addEventListener("click", () => commit(index)); labels.append(button);
+      if(disabled[modes[index]]){button.disabled=true;button.title=disabled[modes[index]];}
+      return button;
+    });
+    const paint = index => {
+      root.style.setProperty("--layout-position", index);
+      input.setAttribute("aria-valuetext", names[Math.round(index)]);
+      buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(i === selected)));
+    };
+    const commit = index => {
+      root.classList.remove("dragging"); index = Math.max(0, Math.min(last, Math.round(index)));
+      if(disabled[modes[index]]){showBlocked();index=Math.max(0,blockedIndex-1);}
+      const changed = index !== selected; selected = index; input.value = index; paint(index);
+      if (changed) onChange(modes[index]);
+    };
+    input.value = selected; paint(selected);
+    input.addEventListener("input", () => { root.classList.add("dragging");let value=Number(input.value);if(blockedIndex>0&&value>=limit){value=limit;input.value=value;showBlocked();}else hideBlocked();paint(value); });
+    input.addEventListener("change", () => commit(Number(input.value)));
+    input.addEventListener("pointercancel", () => commit(selected));
+    input.addEventListener("keydown", event => {
+      const shifts = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 };
+      if (event.key in shifts || ["Home", "End"].includes(event.key)) {
+        event.preventDefault(); event.stopPropagation();
+        commit(event.key === "Home" ? 0 : event.key === "End" ? last : selected + shifts[event.key]);
+      }
+    });
+    input.addEventListener("blur",hideBlocked);
+    track.append(thumb, input,blockedTip); root.append(track, labels); root.setValue = mode => {
+      selected = Math.max(0, modes.indexOf(mode)); input.value = selected; paint(selected);
+    };
+    return root;
+  }
+
+  globalThis.NeuroUI = { layoutControl, playback, icon, infoButton, showInfo, iconize, bindInfo, closeInfo, speedControl, nextPlaybackSpeed, formatNeuronIds, parseNeuronIds, neuronInput };
   for (const [id, name, label] of [["save-config", "download", "Export config"], ["shortcuts", "keyboard", "Keyboard shortcuts"]]) {
     const node = document.getElementById(id); if (node) iconize(node, name, label);
   }

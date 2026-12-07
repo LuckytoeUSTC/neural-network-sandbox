@@ -1,0 +1,6 @@
+const E=require('../dist/erm.js'),assert=require('node:assert/strict');
+let seed=71;const rand=()=>{seed=(1664525*seed+1013904223)>>>0;return seed/4294967296};
+for(const [mu,L] of [[1,.5],[2,.1],[.5,1]]){const rs=Array.from({length:50000},()=>{const u=L*Math.hypot(rand()-rand(),rand()-rand());return (1+(u*32)**2)**(-mu/2)});const f=E.fit(rs);console.log(mu,L,f.mu,f.L,f.r2);assert(f.r2>.99);assert(Math.abs(f.mu/mu-1)<.15);assert(Math.abs(f.L/L-1)<.2)}
+const links=new Float64Array([0,1,1,1,0,2,1,1,1,2,1,1]);const s=E.system([0,0,1,0,0,1],links);s.pin(0,3,4);assert.deepEqual(Array.from(s.step().xy.slice(0,2)),[3,4]);s.pin(null);let v,prev=Infinity;do{v=s.step();assert(v.stress<=prev+1e-10);prev=v.stress}while(!v.done);assert(v.stress<1e-4);assert.throws(()=>E.fit([0,0,0]),/spread/);console.log('fit, pin node zero, monotone stress, degenerate input passed');
+
+for(const n of [18,129]){const original=Float64Array.from({length:2*n},(_,i)=>i%2?Math.sin(2*Math.PI*(i>>1)/n):Math.cos(2*Math.PI*(i>>1)/n));const d=Float64Array.from({length:n*n},(_,k)=>Math.hypot(original[2*Math.floor(k/n)]-original[2*(k%n)],original[2*Math.floor(k/n)+1]-original[2*(k%n)+1]));const xy=E.classical(d,n);for(let i=0;i<n;i++)for(let j=0;j<n;j++)assert(Math.abs(Math.hypot(xy[2*i]-xy[2*j],xy[2*i+1]-xy[2*j+1])-d[i*n+j])<1e-7);}console.log('classical MDS retains repeated leading eigenvalues');

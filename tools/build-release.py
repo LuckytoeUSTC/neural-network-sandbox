@@ -71,7 +71,8 @@ def build(mathjax_root, output, lite=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mathjax-root", type=Path, default=Path("D:/MathJax"))
-    parser.add_argument("--output", type=Path, default=ROOT / "release/neural-network-sandbox-offline.zip")
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--lite", action="store_true", help="Omit MathJax and display formula source text")
     args = parser.parse_args()
-    build(args.mathjax_root, args.output.resolve(), args.lite)
+    output = args.output or ROOT / ("release/neural-network-sandbox-lite.zip" if args.lite else "release/neural-network-sandbox-offline.zip")
+    build(args.mathjax_root, output.resolve(), args.lite)

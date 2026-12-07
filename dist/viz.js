@@ -238,8 +238,11 @@
     return [low - margin, high + margin];
   }
 
-  function lines({ title, series, step, first, last, bands, height = 348, reference, timeOffset = 0, timeLabel = "Time", valueRange, timeRange, traceReadout = false, readoutSeries = series, secondarySeries = [], secondaryStep = step, secondaryLabel = "Input", secondaryVisible = true, fullLast = last, fullTime = fullLast * step, scaleSeries = series, scaleLast = fullLast }) {
+  function lines({ title, series, step, first, last, bands, height = 348, reference, timeOffset = 0, timeLabel = "Time", valueRange, timeRange, traceReadout = false, readoutSeries = series, secondarySeries = [], secondaryStep = step, secondaryLabel = "Input", secondaryVisible = true, fullLast = last, fullTime = fullLast * step, scaleSeries = series, scaleLast = fullLast, highlighted = [], onHighlight }) {
     let cursor = first;
+    const groupOf = line => line.group ?? line.label;
+    const availableGroups = new Set(series.map(groupOf));
+    const emphasis = new Set(highlighted.filter(label => availableGroups.has(label)));
     const timeAt = p => p * step + timeOffset;
     const probe = seriesReadout(readoutSeries, timeLabel, fullLast);
     probe.update(cursor, timeAt(cursor));
@@ -272,7 +275,9 @@
         ctx.strokeStyle = "#7d8176"; ctx.setLineDash([5, 4]);
         ctx.beginPath(); ctx.moveTo(b.left, y(reference)); ctx.lineTo(b.right, y(reference)); ctx.stroke();
       }
-      for (const line of [...series, ...(secondaryVisible ? secondarySeries : [])]) {
+      const drawn = [...series, ...(secondaryVisible ? secondarySeries : [])];
+      if (emphasis.size) drawn.sort((a, b) => Number(emphasis.has(groupOf(a))) - Number(emphasis.has(groupOf(b))));
+      for (const line of drawn) {
         const secondary = secondarySeries.includes(line);
         const start = secondary ? secondaryFirst : first, end = secondary ? secondaryLast : last;
         const lineTime = secondary ? p => p * secondaryStep : timeAt, lineY = secondary ? secondaryY : y;
@@ -280,6 +285,11 @@
         ctx.setLineDash(line.dash ? [4, 4] : []);
         ctx.globalAlpha = line.dash ? 0.63 : 1;
         ctx.lineWidth = line.width ?? (line.dash ? 1.25 : 1.8);
+        if (emphasis.size) {
+          const chosen = !secondary && emphasis.has(groupOf(line));
+          ctx.globalAlpha *= chosen ? 1 : .15;
+          if (chosen) ctx.lineWidth += 1.5;
+        }
         ctx.beginPath();
         const block = Math.max(1, Math.floor((end - start) / (2 * (b.right - b.left))));
         for (let p = start; p <= end; p += block) {
@@ -317,6 +327,32 @@
       probe.update(cursor, timeAt(cursor), event);
       redraw();
     });
+    if (traceReadout) {
+      const buttons = new Map();
+      const clear = document.createElement("button"); clear.type = "button"; clear.className = "trace-clear";
+      clear.textContent = "Clear highlight"; clear.title = "Show all traces at normal emphasis";
+      const table = probe.querySelector("table"), footer = table.createTFoot().insertRow();
+      footer.insertCell().append(clear);
+      const remaining = table.tHead.rows[0].cells.length - 1;
+      if (remaining) footer.insertCell().colSpan = remaining;
+      const update = () => {
+        for (const [label, button] of buttons) {
+          const chosen = emphasis.has(label); button.setAttribute("aria-pressed", String(chosen));
+          button.closest("tr").classList.toggle("trace-selected", chosen);
+        }
+        clear.disabled = !emphasis.size; frame.dataset.highlighted = JSON.stringify([...emphasis]);
+        frame.refresh(); onHighlight?.([...emphasis]);
+      };
+      for (const name of probe.querySelectorAll("tbody th")) {
+        const label = name.textContent;
+        if (!availableGroups.has(label)) continue;
+        const button = document.createElement("button"); button.type = "button"; button.className = "trace-select";
+        button.title = "Highlight this trace; click again to clear. Multiple selections are allowed.";
+        button.append(...name.childNodes); name.append(button); buttons.set(label, button);
+        button.addEventListener("click", () => { if (emphasis.has(label)) emphasis.delete(label); else emphasis.add(label); update(); });
+      }
+      clear.addEventListener("click", () => { emphasis.clear(); update(); }); update();
+    }
     if (secondarySeries.length) frame.querySelector("canvas").setAttribute("aria-label", `${title}; ${secondaryLabel} overlay with an independent scale`);
     frame.updateWindow = options => {
       const previous = first;
@@ -334,6 +370,21 @@
     return linkProbe(frame, probe);
   }
 
+  function heatLegend(ctx, left, right, y, scale, format, unit = "") {
+    const values = [-scale, 0, scale], labels = values.map(value => format(value).trim() + unit);
+    ctx.save(); ctx.globalAlpha = 1; ctx.font = "13px system-ui, sans-serif";
+    const widest = Math.max(...labels.map(label => ctx.measureText(label).width + 18));
+    if (widest * 3 > right - left) ctx.font = "11px system-ui, sans-serif";
+    ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    labels.forEach((label, i) => {
+      const width = ctx.measureText(label).width + 18;
+      const x = left + i / 2 * (right - left) - i / 2 * width;
+      ctx.fillStyle = heat(values[i], scale); ctx.fillRect(x, y - 6, 12, 12);
+      ctx.fillStyle = ink; ctx.fillText(label, x + 18, y);
+    });
+    ctx.restore();
+  }
+
   function activity({ title, count, labels, first, last, step, value, events, bands, fullLast = last, rowLabel = "Neuron", valueLabel = "Activity" }) {
     const height = Math.max(285, Math.min(630, 84 + count * 16));
     let selection = [first, 0];
@@ -345,7 +396,9 @@
     updateProbe(first, 0);
     let locked = false, fullScale;
     const frame = chart(title, height, (ctx, w, h) => {
-      const b = bounds(w, h), x = timeAxis(ctx, b, first * step, last * step, bands);
+      const b = bounds(w, h);
+      if (!events) b.bottom -= 24;
+      const x = timeAxis(ctx, b, first * step, last * step, bands);
       const pitch = (b.bottom - b.top) / count;
       const row = i => b.top + i * pitch;
       const visible = Math.floor((b.right - b.left) / 2);
@@ -382,10 +435,7 @@
         }
       }
       if (!events) {
-        ctx.fillStyle = ink;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "top";
-        ctx.fillText(`Scale ${numericFormat(-scale, scale)(-scale)} · ${numericFormat(-scale, scale)(0)} · ${numericFormat(-scale, scale)(scale)}`, b.left, b.bottom + 25);
+        heatLegend(ctx, b.left, b.right, b.bottom + 51, scale, numericFormat(-scale, scale));
       }
       if (selection) {
         const [p, i] = selection;
@@ -464,15 +514,7 @@
       for (let i = 0; i < n; i += skip) ctx.fillText(labels[i], left - 7, top + (i + 0.5) * c);
       ctx.textAlign = "center";
       for (let i = 0; i < n; i += skip) ctx.fillText(labels[i], left + (i + 0.5) * c, top + size + 13);
-      const marks = [[-scale, valueFormat(-scale)], [0, valueFormat(0)], [scale, valueFormat(scale)]];
-      const legendY = top + size + 33;
-      for (let k = 0; k < marks.length; k++) {
-        const x = left + (k / 2) * Math.max(0, size - 45);
-        ctx.fillStyle = heat(marks[k][0], scale);
-        ctx.fillRect(x, legendY - 6, 12, 12);
-        ctx.fillStyle = ink; ctx.textAlign = "left";
-        ctx.fillText(marks[k][1] + (k === 2 ? unit : ""), x + 16, legendY);
-      }
+      heatLegend(ctx, left, left + size, top + size + 39, scale, valueFormat, unit);
       return { left, top, c };
     }, (event, b, redraw) => {
       let [to, from] = hover ?? selection ?? [0, 0];
@@ -504,9 +546,9 @@
     return linkProbe(frame, probe);
   }
 
-  function spectrum(values) {
-    return chart("Sample covariance eigenvalues", 318, (ctx, w, h) => {
-      const b = bounds(w, h), high = values[0] || 1;
+  function spectrum(values, maximum = values[0] || 1) {
+    return chart("Covariance eigenvalues", 318, (ctx, w, h) => {
+      const b = bounds(w, h), high = maximum || 1;
       const dx = (b.right - b.left) / values.length;
       for (let k = 0; k < 5; k++) {
         const fraction = k / 4, y = b.bottom - fraction * (b.bottom - b.top);
@@ -525,7 +567,7 @@
   }
 
   const graphNetworks = new WeakMap();
-  function graph({ result, observed, selected, select, onlySelected, activity, scale = 1, positions: initialPositions = null, interactive = false, viewport = { k: 1, x: 0, y: 0 }, nodeSize = 1, territory = false, onMove, onDrag }) {
+  function graph({ result, observed, selected, select, onlySelected, allEdges = false, hideEdges = false, activity, scale = 1, positions: initialPositions = null, interactive = false, viewport = { k: 1, x: 0, y: 0 }, nodeSize = 1, colorBlockSize = 1, territory = false, fitToLayout = false, excludedNodes = [], isolatedNodes = [], onMove, onDrag }) {
     const { network, config, input } = result;
     const { n, topology } = config, observedSet = new Set(observed), targets = new Set(input.flatMap(item => item.cells));
     let cached = graphNetworks.get(network);
@@ -536,21 +578,27 @@
       cached = { overview, groups }; graphNetworks.set(network, cached);
     }
     const dense = network.edges.length > 130;
-    const edges = onlySelected && selected !== null ? network.edges.filter(edge => edge.from === selected || edge.to === selected) :
-      cached.overview;
+    const edges = hideEdges ? [] : onlySelected && selected !== null ? network.edges.filter(edge => edge.from === selected || edge.to === selected) :
+      allEdges ? network.edges : cached.overview;
     const adjacent = new Set(edges.flatMap(edge => edge.from === selected ? [edge.to] : edge.to === selected ? [edge.from] : []));
     const title = "Nodes";
     const height = topology === "chain" ? Math.min(390, Math.max(156, Math.ceil(n / 10) * 56 + 44)) : 390;
     const groups = cached.groups;
-    let layout = null, customPositions = initialPositions, screenLayout = null;
+    let layout = null, customPositions = initialPositions, screenLayout = null, labelLayout = null, loopLayout = null, hovered = null;
     const colorField = globalThis.NeuroTerritory?.field(() => frame.refresh());
+    const cornerField = globalThis.NeuroTerritory?.field(() => frame.refresh());
+    let excluded = new Set(excludedNodes), isolated = new Set(isolatedNodes), dockLayout = null;
     // Topology is fixed for this chart. Only a resize invalidates its layout.
     function geometry(w, h) {
       if (layout?.width === w && layout.height === h) return layout;
       const radius = Math.max(0, Math.min(w, h) / 2 - 28);
-      const baseRadius = n > 60 ? 4 : n > 32 ? 6 : n > 15 ? 9 : 14;
+      // Automatic size follows the available canvas and population; the Node
+      // control remains a multiplier, so resizing does not erase a manual tweak.
+      const baseRadius = interactive
+        ? Math.max(4, Math.min(26, Math.sqrt(w * h / Math.max(1, n)) * .13))
+        : n > 60 ? 4 : n > 32 ? 6 : n > 15 ? 9 : 14;
       const columns = Math.min(n, Math.max(4, Math.floor(w / 36)));
-      const nodeR = topology === "chain" && n > 1 ? Math.min(baseRadius, Math.max(4, (w - 58) / (columns - 1) * .29)) : baseRadius;
+      let nodeR = topology === "chain" && n > 1 ? Math.min(baseRadius, Math.max(4, (w - 58) / (columns - 1) * .29)) : baseRadius;
       const positions = network.order.map((cell, i) => {
         if (customPositions) return [customPositions[cell][0] * w, customPositions[cell][1] * h];
         if (topology === "chain" && n > 1) {
@@ -571,19 +619,144 @@
         const angle = i * 2 * Math.PI / n - Math.PI / 2;
         return [w / 2 + (n === 1 ? 0 : radius * Math.cos(angle)), h / 2 + (n === 1 ? 0 : radius * Math.sin(angle))];
       });
-      layout = { width: w, height: h, positions, nodeR };
+      // Measure each node’s nearest neighbor once per geometry update. Cache with geometry,
+      // so activity playback does not repeat the neighbor search.
+      const nearest = [], localSpacing = new Float64Array(n);
+      function neighborTree(ids, depth = 0) {
+        if (!ids.length) return null;
+        const axis = depth % 2;
+        ids.sort((a, b) => positions[a][axis] - positions[b][axis]);
+        const middle = ids.length >> 1;
+        return { id: ids[middle], axis, left: neighborTree(ids.slice(0, middle), depth + 1), right: neighborTree(ids.slice(middle + 1), depth + 1) };
+      }
+      const tree = neighborTree(positions.map((_, i) => i));
+      for (let i = 0; i < n; i++) {
+        let squared = Infinity;
+        function visit(branch) {
+          if (!branch) return;
+          const dx = positions[i][0] - positions[branch.id][0], dy = positions[i][1] - positions[branch.id][1];
+          if (branch.id !== i) squared = Math.min(squared, dx * dx + dy * dy);
+          const delta = branch.axis ? dy : dx;
+          visit(delta < 0 ? branch.left : branch.right);
+          if (delta * delta < squared) visit(delta < 0 ? branch.right : branch.left);
+        }
+        visit(tree);
+        const distance = Math.sqrt(squared);
+        localSpacing[i] = distance;
+        if (Number.isFinite(distance) && distance > 0) nearest.push(distance);
+      }
+      nearest.sort((a, b) => a - b);
+      const spacing = nearest.length ? nearest[Math.floor(nearest.length / 2)] : Math.min(w, h) * .2;
+      if (customPositions) nodeR = Math.min(nodeR, Math.max(2, spacing * .28));
+      layout = { width: w, height: h, positions, nodeR, spacing, localSpacing };
       return layout;
+    }
+    let responseRadii = null, timingAxis = null;
+    let fieldRMS = globalThis.NeuroResponse?.strength(result).rms;
+    function energyMasses() {
+      const energies = network.order.map(cell => (fieldRMS?.[cell] || 0) ** 2);
+      const total = energies.reduce((a,b) => a+b,0);
+      return energies.map(value => total ? 16 * value / total : 0);
+    }
+    const radiusScale = cell => responseRadii?.[cell] ?? 1;
+    let fitDimensions = "";
+    function cameraBounds(base) {
+      const w=base.width,h=base.height;
+      let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+      const field=territory&&activity ? Math.min(w,h)*(globalThis.NeuroTerritory?.radiusMode === "coherent" ? .06*Math.pow(16/.85,1/6) : .20)*nodeSize*colorBlockSize : 0;
+      for(const [id,[x,y]] of base.positions.entries()) {
+        if(excluded.has(id))continue;
+        const r=base.nodeR*nodeSize*radiusScale(id);
+        const halo=Math.max(field,r+Math.max(19,r*1.5)); // includes outward self-loops
+        left=Math.min(left,x-halo);right=Math.max(right,x+halo);
+        top=Math.min(top,y-halo);bottom=Math.max(bottom,y+halo);
+      }
+      if(!Number.isFinite(left))return {k:1,x:0,y:0};
+      // Fixed screen-space margin covers outside labels, selection corners, and search control.
+      const k=Math.max(.01,Math.min(fitToLayout?8:1,(w-64)/Math.max(1,right-left),(h-64)/Math.max(1,bottom-top)));
+      return {k,x:(.5-(left+right)/(2*w))*k,y:(.5-(top+bottom)/(2*h))*k};
     }
     const frame = chart(title, height, (ctx, w, h, capture = false) => {
       const base = geometry(w, h), positions = base.positions, nodeR = base.nodeR * nodeSize;
+      if(interactive&&!capture&&fitDimensions!==`${w},${h}`){
+        fitDimensions=`${w},${h}`;
+        if(!frame.cameraTouched) Object.assign(viewport,cameraBounds(base));
+      }
       const project = ([x, y]) => [(x - w / 2) * viewport.k + w / 2 + viewport.x * w, (y - h / 2) * viewport.k + h / 2 + viewport.y * h];
       const key = `${w},${h},${viewport.k},${viewport.x},${viewport.y}`;
       if (screenLayout?.source !== positions || screenLayout.key !== key) screenLayout = { source: positions, key, positions: positions.map(project) };
+      // Route self-connections into nearby free space. Cache across activity frames.
+      if (!loopLayout || loopLayout.positions !== screenLayout.positions || loopLayout.radius !== nodeR) {
+        const routes = new Map();
+        for (const edge of edges) {
+          if (edge.from !== edge.to) continue;
+          const id = edge.from, [sx, sy] = screenLayout.positions[id], radius = nodeR * radiusScale(id) * viewport.k;
+          const reach = Math.max(19, radius * 1.5), extent = radius + reach;
+          const nearby = screenLayout.positions.filter(([px, py], other) => other !== id && Math.hypot(px - sx, py - sy) < extent * 3);
+          const incident = edges.filter(e => e.from !== e.to && (e.from === id || e.to === id)).map(e => screenLayout.positions[e.from === id ? e.to : e.from]);
+          let bestAngle = 0, bestScore = Infinity;
+          for (let sample = 0; sample < 24; sample++) {
+            const direction = sample * Math.PI / 12, ux = Math.cos(direction), uy = Math.sin(direction);
+            const px = sx + extent * ux, py = sy + extent * uy;
+            let score = 0;
+            // Keep clear of the outside number label when it does not fit inside the node.
+            if (radius < 12) score += 30 * Math.exp(-((px - sx) ** 2 + (py - sy + radius + 10) ** 2) / 180);
+            const margin = Math.min(px - 9, w - px - 9, py - 9, h - py - 9);
+            if (margin < 0) score += 100 + margin * margin;
+            for (const [nx, ny] of nearby) score += 25 * Math.exp(-((px - nx) ** 2 + (py - ny) ** 2) / (radius + 14) ** 2);
+            for (const [nx, ny] of incident) {
+              const dx = nx - sx, dy = ny - sy, length = Math.hypot(dx, dy);
+              if (length) score += 12 * Math.max(0, (ux * dx + uy * dy) / length) ** 12;
+            }
+            // Discourage crossings with nearby nonincident straight edges as well.
+            for (const e of edges) {
+              if (e.from === e.to || e.from === id || e.to === id) continue;
+              const [ax, ay] = screenLayout.positions[e.from], [bx, by] = screenLayout.positions[e.to];
+              const dx = bx - ax, dy = by - ay, length2 = dx * dx + dy * dy;
+              const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (length2 || 1)));
+              score += 3 * Math.exp(-((px - ax - t * dx) ** 2 + (py - ay - t * dy) ** 2) / 64);
+            }
+            if (score < bestScore) { bestScore = score; bestAngle = direction; }
+          }
+          routes.set(id, { angle: bestAngle, reach: reach / viewport.k });
+        }
+        loopLayout = { positions: screenLayout.positions, radius: nodeR, routes };
+      }
       const values = activity ? network.order.map(cell => activity(cell)) : [];
       const colors = activity ? values.map(value => heat(value, scale)) : [];
-      if (territory && activity) colorField.paint(ctx, w, h, screenLayout.positions, colors, Math.max(nodeR * 2.8, Math.min(w, h) / Math.sqrt(n) * .8) * viewport.k, capture);
+      if (territory && activity) {
+        // Keep the former uniform rule available for comparison and rollback.
+        const blockScale = nodeSize * colorBlockSize;
+        const uniform = Math.max(base.nodeR * 1.4, base.spacing * .85) * viewport.k * blockScale;
+        const adaptive = globalThis.NeuroTerritory.radiusMode;
+        if (!base.territoryRadii || base.territorySize !== blockScale || base.territoryZoom !== viewport.k || base.territoryAdaptive !== adaptive || base.territoryNodeSize !== nodeSize) {
+          base.territoryRadii = ["energy", "coherent"].includes(adaptive) ? {
+            // Shared kernel and additive mean-square mass preserve coincident merges.
+            // Canvas scale, rather than neighbour spacing, sets the automatic bandwidth.
+            support: Math.min(w,h) * (adaptive === "coherent" ? .18 : .20) * viewport.k * blockScale,
+            kernel: adaptive === "coherent" ? "compactEnergy" : "gaussian",
+            masses: energyMasses()
+          } : adaptive !== "uniform" ? Array.from(base.localSpacing, (distance, cell) => {
+            const local = Number.isFinite(distance) ? distance : base.spacing;
+            // The compact kernel becomes transparent before its support radius.
+            // Reserve a visible halo outside each drawn node, including dense groups.
+            const nodeRadius = base.nodeR * nodeSize * viewport.k * radiusScale(cell);
+            const visibleHalo = Math.max(6, nodeRadius * .28);
+            const minimumSupport = (nodeRadius + visibleHalo) / .66;
+            const spacingSupport = Math.min(base.spacing * 1.35, local * .85) * viewport.k * nodeSize * radiusScale(cell);
+            return Math.max(minimumSupport, spacingSupport) * colorBlockSize;
+          }) : network.order.map(cell => uniform * radiusScale(cell));
+          base.territorySize = blockScale; base.territoryZoom = viewport.k; base.territoryAdaptive = adaptive; base.territoryNodeSize = nodeSize;
+        }
+        if (!base.mainTerritory || base.mainTerritory.source !== base.territoryRadii) {
+          const r = base.territoryRadii;
+          base.mainTerritory = {source:r, value:excluded.size ? (r.masses ? {...r,masses:r.masses.map((m,i)=>excluded.has(i)?0:m)} : Array.from(r,(v,i)=>excluded.has(i)?0:v)) : r};
+        }
+        colorField.paint(ctx, w, h, screenLayout.positions, colors, base.mainTerritory.value, capture);
+      }
       ctx.save(); ctx.translate(w / 2 + viewport.x * w, h / 2 + viewport.y * h); ctx.scale(viewport.k, viewport.k); ctx.translate(-w / 2, -h / 2);
       for (const { from, to, value } of edges) {
+        if (excluded.has(from) || excluded.has(to)) continue;
         const [x, y] = positions[from], [tx, ty] = positions[to], focus = selected === from || selected === to;
         const color = value > 0 ? "#147b63" : "#b75431", magnitude = Math.abs(value) / network.maxAbs;
         const angle = Math.atan2(ty - y, tx - x), ux = Math.cos(angle), uy = Math.sin(angle);
@@ -591,13 +764,26 @@
         ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = .8 + 2 * magnitude; ctx.lineCap = "butt";
         ctx.setLineDash(value < 0 ? [4, 3] : []);
         if (from === to) {
-          ctx.beginPath(); ctx.arc(x + nodeR, y - nodeR, nodeR * .9, 0, Math.PI * 1.9); ctx.stroke();
+          const nodeR = base.nodeR * nodeSize * radiusScale(from);
+          const route = loopLayout.routes.get(from), spread = .62;
+          const a = route.angle - spread, b = route.angle + spread;
+          const ax = Math.cos(a), ay = Math.sin(a), bx = Math.cos(b), by = Math.sin(b);
+          const gap = 2 / viewport.k, head = 6 / viewport.k, half = 1.8 / viewport.k;
+          const tipX = x + (nodeR + gap) * bx, tipY = y + (nodeR + gap) * by;
+          const baseX = tipX + head * bx, baseY = tipY + head * by;
+          const control = nodeR + route.reach * 2;
+          ctx.beginPath(); ctx.moveTo(x + (nodeR + gap) * ax, y + (nodeR + gap) * ay);
+          ctx.bezierCurveTo(x + control * ax, y + control * ay, x + control * bx, y + control * by, baseX, baseY);
+          ctx.stroke(); ctx.setLineDash([]);
+          ctx.beginPath(); ctx.moveTo(tipX, tipY);
+          ctx.lineTo(baseX - half * by, baseY + half * bx); ctx.lineTo(baseX + half * by, baseY - half * bx);
+          ctx.closePath(); ctx.fill();
         } else {
-          const available = Math.max(1, Math.hypot(tx - x, ty - y) - 2 * nodeR - 4);
-          const tipX = tx - (nodeR + 2) * ux, tipY = ty - (nodeR + 2) * uy;
-          const head = Math.min(9, available * .58), half = Math.min(4.5, Math.max(1.8, head * .52));
+          const available = Math.max(1, Math.hypot(tx - x, ty - y) - nodeR * (radiusScale(from) + radiusScale(to)) - 4);
+          const tipX = tx - (nodeR * radiusScale(to) + 2) * ux, tipY = ty - (nodeR * radiusScale(to) + 2) * uy;
+          const head = Math.min(9, available * .58), half = head * .30;
           const baseX = tipX - head * ux, baseY = tipY - head * uy;
-          ctx.beginPath(); ctx.moveTo(x + (nodeR + 2) * ux, y + (nodeR + 2) * uy);
+          ctx.beginPath(); ctx.moveTo(x + (nodeR * radiusScale(from) + 2) * ux, y + (nodeR * radiusScale(from) + 2) * uy);
           ctx.lineTo(baseX + ux, baseY + uy); ctx.stroke();
           ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(tipX, tipY);
           ctx.lineTo(baseX - half * uy, baseY + half * ux); ctx.lineTo(baseX + half * uy, baseY - half * ux);
@@ -608,22 +794,110 @@
       ctx.globalAlpha = 1;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.font = "700 13px system-ui";
+      ctx.font = `700 ${13 / viewport.k}px system-ui`;
+      if (!labelLayout || labelLayout.positions !== screenLayout.positions || labelLayout.radius !== nodeR || labelLayout.hovered !== hovered) {
+        const occupied = new Map(), visible = new Map(), pitch = 32;
+        const candidates = [...new Set([selected, hovered, ...(onlySelected ? adjacent : []), ...network.order])].filter(id => id != null && !excluded.has(id));
+        for (const cell of candidates) {
+          const [x, y] = screenLayout.positions[cell], radius = nodeR * radiusScale(cell) * viewport.k;
+          const offset = radius >= 12 ? 0 : -(radius + 10), width = ctx.measureText(String(cell + 1)).width * viewport.k + 5;
+          const box = { left: x - width / 2, right: x + width / 2, top: y + offset - 9, bottom: y + offset + 9 };
+          if (box.right < 0 || box.left > w || box.bottom < 0 || box.top > h) continue;
+          const cells = [];
+          for (let row = Math.floor(box.top / pitch); row <= Math.floor(box.bottom / pitch); row++)
+            for (let column = Math.floor(box.left / pitch); column <= Math.floor(box.right / pitch); column++) cells.push(`${column},${row}`);
+          const overlaps = cells.some(key => (occupied.get(key) || []).some(other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top));
+          if (overlaps && cell !== selected && cell !== hovered) continue;
+          visible.set(cell, offset / viewport.k);
+          for (const key of cells) { if (!occupied.has(key)) occupied.set(key, []); occupied.get(key).push(box); }
+        }
+        labelLayout = { positions: screenLayout.positions, radius: nodeR, hovered, visible };
+        if (!capture) frame.dataset.visibleLabels = visible.size;
+      }
       for (const cell of network.order) {
+        if (excluded.has(cell)) continue;
+        const nodeR = base.nodeR * nodeSize * radiusScale(cell);
         const [x, y] = positions[cell];
         const observedCell = observedSet.has(cell), active = selected === cell;
         const border = palette[network.group[cell] % palette.length];
         const value = values[cell];
         ctx.fillStyle = activity ? colors[cell] : active ? ink : observedCell ? "#dcebe2" : "#fffefa";
         ctx.strokeStyle = targets.has(cell) ? "#a74d2d" : border;
-        ctx.lineWidth = active || targets.has(cell) || (activity && observedCell) ? 3 : 1.4;
+        ctx.lineWidth = targets.has(cell) || (activity && observedCell) ? 3 : 1.4;
         ctx.beginPath(); ctx.arc(x, y, nodeR, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
-        if (n <= 22 || active || (adjacent.has(cell) && onlySelected)) {
-          ctx.fillStyle = nodeR >= 12 && (activity ? Math.abs(value) > scale * 0.52 : active) ? "#fffefa" : ink;
-          ctx.fillText(cell + 1, x, y - (nodeR < 12 ? nodeR + 10 : 0));
+        if (labelLayout.visible.has(cell)) {
+          ctx.fillStyle = nodeR * viewport.k >= 12 && (activity ? Math.abs(value) > scale * 0.52 : active) ? "#fffefa" : ink;
+          ctx.fillText(cell + 1, x, y + labelLayout.visible.get(cell));
         }
       }
       ctx.restore();
+      if (timingAxis) {
+        const left = project([.1 * w, 0])[0], right = project([.9 * w, 0])[0], y = h - 30;
+        ctx.save(); ctx.strokeStyle = "#8aa79b"; ctx.fillStyle = ink; ctx.lineWidth = 1;
+        ctx.font = "12px system-ui"; ctx.textAlign = "center";
+        ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke();
+        for (let i = 0; i <= 4; i++) {
+          const x = left + (right - left) * i / 4;
+          ctx.beginPath(); ctx.moveTo(x, y - 3); ctx.lineTo(x, y + 3); ctx.stroke();
+          ctx.fillText(`${(timingAxis.maxLatency * i / 4).toFixed(1)} ms`, x, y + 16);
+        }
+        ctx.restore();
+      }
+      // Draw selected corners last, outside the actual screen-space border.
+      const markSelected = () => {
+        if (selected == null) return;
+        const [x,y] = screenLayout.positions[selected];
+        const border = (targets.has(selected) || (activity && observedSet.has(selected)) ? 3 : 1.4) * viewport.k;
+        const r = base.nodeR * nodeSize * radiusScale(selected) * viewport.k + border / 2 + 2.5;
+        const length = Math.min(8,Math.max(4,r*.35));
+        ctx.save(); ctx.setLineDash([]); ctx.lineCap="round"; ctx.lineJoin="round"; ctx.beginPath();
+        for (const sx of [-1,1]) for (const sy of [-1,1]) {
+          ctx.moveTo(x+sx*(r-length),y+sy*r); ctx.lineTo(x+sx*r,y+sy*r); ctx.lineTo(x+sx*r,y+sy*(r-length));
+        }
+        ctx.strokeStyle=paper;ctx.lineWidth=5;ctx.stroke();ctx.strokeStyle=ink;ctx.lineWidth=2;ctx.stroke();ctx.restore();
+      };
+      if (excluded.size) {
+        const sorted=[...excluded].sort((a,b)=>a-b);
+        const groups=[sorted.filter(i=>!isolated.has(i)),sorted.filter(i=>isolated.has(i))].filter(g=>g.length);
+        const ids=groups.flat(), maxR=Math.max(...ids.map(i=>base.nodeR*nodeSize*radiusScale(i)*viewport.k));
+        const pitchX=Math.max(28,2*maxR+18),pitchY=Math.max(38,2*maxR+26), pad=12, gap=12;
+        const columns=Math.max(1,Math.min(Math.max(...groups.map(g=>g.length)),Math.ceil(Math.sqrt(ids.length*pitchY/pitchX)),Math.floor((w-24)/pitchX)));
+        const groupRows=groups.map(g=>Math.ceil(g.length/columns));
+        const rows=groupRows.reduce((a,b)=>a+b,0),dw=columns*pitchX+2*pad,dh=rows*pitchY+2*pad+(groups.length-1)*gap;
+        const left=8,top=Math.max(8,h-dh-8),key=`${w},${h},${pitchX},${pitchY},${groups.map(g=>g.join(',')).join(';')}`;
+        if(dockLayout?.key!==key) {
+          let offset=0; const positions=[],separators=[];
+          groups.forEach((group,gi)=>{
+            if(gi) separators.push(top+pad+offset-gap/2);
+            group.forEach((id,k)=>positions.push([left+pad+(k%columns+.5)*pitchX,top+pad+offset+(Math.floor(k/columns)+.5)*pitchY]));
+            offset+=groupRows[gi]*pitchY+gap;
+          });
+          dockLayout={key,bounds:{left,top,width:dw,height:dh},positions,separators};
+        }
+        ids.forEach((id,k)=>{screenLayout.positions[id]=dockLayout.positions[k];});
+        ctx.save();ctx.beginPath();ctx.rect(left,top,dw,dh);ctx.clip();ctx.fillStyle=paper;ctx.fillRect(left,top,dw,dh);
+        if(territory && activity) {
+          const r=base.territoryRadii;
+          if(dockLayout.radiusSource!==r){dockLayout.radiusSource=r;dockLayout.radius=r.masses?{...r,masses:ids.map(i=>r.masses[i])}:ids.map(i=>r[i]);}
+          cornerField.paint(ctx,w,h,dockLayout.positions,ids.map(i=>colors[i]),dockLayout.radius,capture);
+        }
+        ctx.textAlign="center";ctx.textBaseline="middle";ctx.font="700 13px system-ui";
+        ids.forEach((cell,k)=>{
+          const [x,y]=dockLayout.positions[k],r=base.nodeR*nodeSize*radiusScale(cell)*viewport.k;
+          ctx.fillStyle=activity?colors[cell]:selected===cell?ink:observedSet.has(cell)?"#dcebe2":paper;
+          ctx.strokeStyle=targets.has(cell)?"#a74d2d":palette[network.group[cell]%palette.length];
+          ctx.lineWidth=(targets.has(cell)||(activity&&observedSet.has(cell))?3:1.4)*viewport.k;
+          ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);ctx.fill();ctx.stroke();
+          ctx.fillStyle=r>=12&&(activity?Math.abs(values[cell])>scale*.52:selected===cell)?paper:ink;
+          ctx.fillText(cell+1,x,y+(r>=12?0:-(r+10)));
+        });
+        ctx.restore();ctx.save();ctx.strokeStyle="#c1c6c3";ctx.lineWidth=1;ctx.setLineDash([]);
+        ctx.beginPath();ctx.moveTo(left+6,top);ctx.lineTo(left+dw,top);ctx.lineTo(left+dw,top+dh-6);ctx.stroke();
+        for(const y of dockLayout.separators){ctx.beginPath();ctx.moveTo(left+pad,y);ctx.lineTo(left+dw-pad,y);ctx.stroke();}ctx.restore();
+        frame.dataset.excludedRegion=JSON.stringify({left,top,width:dw,height:dh,ids:ids.map(i=>i+1),groups:groups.map(g=>g.map(i=>i+1)),separators:dockLayout.separators,positions:dockLayout.positions});
+      } else delete frame.dataset.excludedRegion;
+      markSelected();
+      frame.dataset.selectedNode=selected==null?"":String(selected+1);
       return { positions: screenLayout.positions, nodeR: nodeR * viewport.k };
     }, (event, geometry) => {
       if (event.type === "keydown") {
@@ -632,36 +906,68 @@
         select((selected === null ? 0 : (selected + (event.key === "ArrowLeft" ? -1 : 1) + n) % n), true);
       }
       if (interactive || event.type !== "pointerdown") return;
-      const picked = geometry.positions.findIndex(([x, y]) => Math.hypot(x - event.offsetX, y - event.offsetY) <= geometry.nodeR + 6);
+      const picked = geometry.positions.findIndex(([x, y], cell) => Math.hypot(x - event.offsetX, y - event.offsetY) <= geometry.nodeR * radiusScale(cell) + 6);
       if (picked !== -1) select(picked, true);
     });
     frame.normalizedPositions = () => {
       const { width, height } = frame.querySelector("canvas").getBoundingClientRect();
       return geometry(width, height).positions.map(([x, y]) => [x / width, y / height]);
     };
+    frame.layoutAspect = () => {
+      const { width, height } = frame.querySelector("canvas").getBoundingClientRect(), unit = Math.max(1, Math.min(width, height));
+      return [width / unit, height / unit];
+    };
+    frame.presetPositions = () => {
+      const previous = customPositions; customPositions = null; layout = null;
+      const positions = frame.normalizedPositions(); customPositions = previous; layout = null;
+      return positions;
+    };
     frame.setPositions = target => {
       customPositions = target; layout = null;
       frame.onViewChange?.(); frame.refresh();
     };
+    frame.setExcludedNodes = (ids, isolatedIds = []) => { excluded = new Set(ids || []); isolated = new Set(isolatedIds); dockLayout = null; layout = null; screenLayout = null; labelLayout = null; frame.refresh(); };
+    frame.setTimingAxis = value => { timingAxis = value; frame.refresh(); };
+    frame.setFieldRMS = values => { fieldRMS = values; if (layout) layout.territoryRadii = null; frame.refresh(); };
+    frame.setResponseRadii = values => { responseRadii = values; loopLayout = null; labelLayout = null; if (layout) layout.territoryRadii = null; frame.refresh(); };
     frame.setNodeSize = value => { nodeSize = value; frame.refresh(); };
+    frame.setColorBlockSize = value => { colorBlockSize = value; frame.refresh(); };
     frame.setTerritory = value => { territory = value; frame.refresh(); };
     frame.cameraHome = () => {
-      if (!customPositions?.length) return { x: 0, y: 0 };
-      let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-      for (const [x, y] of customPositions) { left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y); }
-      return { x: .5 - (left + right) / 2, y: .5 - (top + bottom) / 2 };
+      const rect=frame.querySelector("canvas").getBoundingClientRect();
+      return cameraBounds(geometry(Math.max(1,rect.width),Math.max(1,rect.height)));
+    };
+    // Camera fitting leaves solver coordinates and pairwise forces unchanged.
+    frame.fitCamera = (blend = 1, preset = false) => {
+      if (frame.cameraTouched && !preset) return;
+      fitToLayout = !preset;
+      const { k, x, y } = frame.cameraHome();
+      viewport.k += blend * (k - viewport.k); viewport.x += blend * (x - viewport.x); viewport.y += blend * (y - viewport.y);
+      frame.onViewChange?.(); frame.refresh();
     };
     frame.resetCamera = () => {
       const home = frame.cameraHome();
-      viewport.k = 1; viewport.x = home.x; viewport.y = home.y;
+      viewport.k = home.k; viewport.x = home.x; viewport.y = home.y;
+      frame.cameraTouched = false;
       frame.onViewChange?.(); frame.refresh();
     };
     const pointerEvents = new AbortController();
+    const hoverCanvas = frame.querySelector("canvas");
+    hoverCanvas.addEventListener("pointermove", event => {
+      if (event.buttons || !screenLayout) return;
+      const bounds = hoverCanvas.getBoundingClientRect();
+      const radius = geometry(bounds.width, bounds.height).nodeR * nodeSize * viewport.k;
+      let nearest = radius + 6, id = null;
+      screenLayout.positions.forEach(([x, y], cell) => { const b=dockLayout?.bounds; if(b && event.offsetX>=b.left && event.offsetX<=b.left+b.width && event.offsetY>=b.top && event.offsetY<=b.top+b.height && !excluded.has(cell)) return; const distance = Math.hypot(x - event.offsetX, y - event.offsetY); if (distance < nearest && distance <= radius * radiusScale(cell) + 6) { nearest = distance; id = cell; } });
+      if (id !== hovered) { hovered = id; frame.refresh(); }
+    }, { signal: pointerEvents.signal });
+    hoverCanvas.addEventListener("pointerleave", () => { if (hovered !== null) { hovered = null; frame.refresh(); } }, { signal: pointerEvents.signal });
     if (interactive) {
       const canvas = frame.querySelector("canvas"); canvas.style.touchAction = "none";
       let drag = null;
       const local = event => { const r = canvas.getBoundingClientRect(); return [event.clientX - r.left, event.clientY - r.top, r.width, r.height]; };
       canvas.addEventListener("wheel", event => {
+        frame.cameraTouched = true;
         event.preventDefault(); const [x, y, w, h] = local(event), previous = viewport.k;
         viewport.k = Math.max(.25, Math.min(8, previous * Math.exp(-event.deltaY * .0015)));
         viewport.x = (x - w / 2 - (x - w / 2 - viewport.x * w) * viewport.k / previous) / w;
@@ -673,7 +979,7 @@
         const [x, y, w, h] = local(event), g = geometry(w, h);
         const wx = (x - w / 2 - viewport.x * w) / viewport.k + w / 2, wy = (y - h / 2 - viewport.y * h) / viewport.k + h / 2;
         let id = -1, nearest = Infinity;
-        g.positions.forEach(([px, py], i) => { const d = Math.hypot(px - wx, py - wy); if (d <= g.nodeR * nodeSize + 6 / viewport.k && d < nearest) { id = i; nearest = d; } });
+        g.positions.forEach(([px, py], i) => { const b=dockLayout?.bounds; if(b && x>=b.left && x<=b.left+b.width && y>=b.top && y<=b.top+b.height && !excluded.has(i)) return; if(excluded.has(i)) { const [sx,sy]=screenLayout.positions[i],d=Math.hypot(sx-x,sy-y)/viewport.k; if(d<=g.nodeR*nodeSize*radiusScale(i)+6/viewport.k&&d<nearest){id=i;nearest=d;} return; } const d = Math.hypot(px - wx, py - wy); if (d <= g.nodeR * nodeSize * radiusScale(i) + 6 / viewport.k && d < nearest) { id = i; nearest = d; } });
         drag = { id, x, y, moved: false }; canvas.setPointerCapture(event.pointerId);
       }, { signal: pointerEvents.signal });
       canvas.addEventListener("pointermove", event => {
@@ -681,6 +987,8 @@
         const [x, y, w, h] = local(event), dx = x - drag.x, dy = y - drag.y;
         if (!drag.moved && Math.hypot(dx, dy) < 3) return;
         drag.moved = true;
+        if (drag.id >= 0 && frame.nodeDraggingEnabled === false) return;
+        frame.cameraTouched = true;
         if (drag.id < 0) { viewport.x += dx / w; viewport.y += dy / h; frame.onViewChange?.(); }
         else {
           const position = [((x - w / 2 - viewport.x * w) / viewport.k + w / 2) / w, ((y - h / 2 - viewport.y * h) / viewport.k + h / 2) / h];
@@ -698,10 +1006,10 @@
       canvas.addEventListener("pointercancel", release, { signal: pointerEvents.signal });
     }
     const dispose = frame.dispose;
-    frame.dispose = () => { pointerEvents.abort(); colorField?.dispose(); dispose(); };
+    frame.dispose = () => { pointerEvents.abort(); colorField?.dispose(); cornerField?.dispose(); dispose(); };
     frame.edgeSummary = `Showing ${edges.length} of ${network.edges.length} connections across ${n} neurons. ` +
       (onlySelected ? "Only the selected neuron's connections are shown. " : dense ? "Overview keeps the strongest connections by absolute weight. " : "") +
-      "Arrows point from source to target.";
+      "Arrows point from source to target. Loop arrows indicate self-connections.";
     return frame;
   }
 

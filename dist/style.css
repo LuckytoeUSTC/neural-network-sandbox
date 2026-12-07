@@ -147,6 +147,7 @@ dialog form { display: flex; justify-content: flex-end; }
 .theory h3 { font-size: 20px; margin: 25px 0 10px; }
 .theory h3:first-child { margin-top: 5px; }
 .theory h4 { font-size: 17px; margin: 18px 0 7px; }
+.theory h5 { font-size: 16px; margin: 15px 0 6px; }
 .theory p { margin: 10px 0; }
 .theory .equation { max-width: 100%; margin: 14px 0; padding: 14px 16px; overflow-x: auto; background: #f0f3ec; border-radius: 6px; }
 .theory .equation mjx-container[display="true"] { margin: 0 !important; }
@@ -460,7 +461,7 @@ main { padding: 0 24px 16px; }
 .numeric-value, .probe-value, .color-legend-ticks span { font-family: Consolas, monospace; font-variant-numeric: tabular-nums; white-space: pre; }
 .numeric-value { text-align: right; }
 
-.nodes-spatial-tools { display: flex; align-items: center; gap: 12px; flex: 0 0 100%; font-size: 14px; font-weight: 400; }
+.nodes-spatial-tools { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; font-size: 14px; font-weight: 400; }
 .nodes-spatial-tools label { display: inline-flex; align-items: center; gap: 8px; }
 .nodes-spatial-tools input[type=range][id] { width: 140px; min-width: 80px; padding: 0; border: 0; background: transparent; accent-color: var(--green); }
 .nodes-spatial-tools .tool { min-height: 32px; padding: 4px 10px; }
@@ -474,3 +475,184 @@ main { padding: 0 24px 16px; }
 .nodes-camera-tools button { pointer-events: auto; background: #fffefaed; box-shadow: 0 1px 5px #22393120; }
 .nodes-camera-tools button[hidden] { display: none !important; }
 .nodes-spatial-tools .icon-button { flex: 0 0 32px; width: 32px; height: 32px; min-height: 32px; padding: 4px; }
+
+/* Five discrete destinations; dragging previews the thumb, release commits a layout. */
+.nodes-spatial-tools .layout-switch { --layout-position: 0; flex: 0 1 310px; width: 310px; min-width: 255px; padding: 0; }
+.layout-track { position: relative; height: 19px; margin: 0 10%; }
+.layout-track::before { content: ""; position: absolute; top: 8px; left: 0; right: 0; height: 3px; border-radius: 2px; background: #b9cfc5; }
+.layout-thumb { position: absolute; top: 1px; left: calc(var(--layout-position) * 25%); transform: translateX(-50%); width: 16px; height: 16px; border-radius: 6px; background: var(--green); box-shadow: 0 1px 3px #173e3430; transition: left 260ms cubic-bezier(.18,.75,.25,1); }
+.layout-switch.dragging .layout-thumb { transition: none; }
+.nodes-spatial-tools .layout-track input[type=range][id] { position: absolute; inset: 0 -10px; width: calc(100% + 20px); height: 19px; min-height: 19px; margin: 0; opacity: 0; cursor: grab; }
+.layout-track:focus-within { outline: 2px solid #7eaa99; outline-offset: 3px; border-radius: 5px; }
+.layout-labels { display: grid; grid-template-columns: repeat(5, 1fr); }
+.layout-labels button { position: relative; background: transparent; border: 0; padding: 1px 1px 0; min-height: 21px; color: var(--muted); font-size: 13px; font-weight: 400; white-space: nowrap; }
+.layout-labels button::before { content: ""; position: absolute; left: 50%; top: -2px; width: 1px; height: 3px; background: #7eaa99; }
+.nodes-spatial-tools .layout-labels button[aria-pressed=true] { color: var(--green); font-weight: 650; background: transparent; }
+@media (prefers-reduced-motion: reduce) { .layout-thumb { transition: none; } }
+
+/* Reuse readout names as trace selectors without changing table or plot geometry. */
+.probe-table .trace-select { display: inline-flex; align-items: center; justify-content: flex-start; min-height: 26px; padding: 2px 5px; border: 1px solid transparent; background: transparent; color: inherit; font: inherit; text-align: left; }
+.probe-table .trace-select:hover { background: #edf3ee; }
+.probe-table .trace-select[aria-pressed=true] { background: #dcece4; border-color: #7caa96; color: #134f40; }
+.probe-table tr.trace-selected { background: #f0f6f1; }
+.probe-table .trace-clear { min-height: 28px; padding: 3px 8px; font-size: 13px; border: 1px solid var(--line); border-radius: 6px; background: #edf3ee; white-space: nowrap; }
+.probe-table .trace-clear:disabled { border-color: transparent; background: transparent; color: var(--muted); }
+.probe-table .trace-clear:not(:disabled):hover { background: #dcece4; border-color: #7caa96; }
+.probe-table tfoot td { padding-top: 6px; }
+.probe-table tfoot td:first-child { text-align: left; }
+.probe-table .trace-clear { margin-left: 10px; }
+
+/* Keep full-screen graph controls in one compact row; narrow screens scroll the row. */
+.nodes-expanded .nodes-heading { flex-wrap: nowrap; gap: 12px; overflow-x: auto; overflow-y: hidden; padding-bottom: 3px; }
+.nodes-expanded .nodes-title { flex: 0 0 auto; }
+.nodes-expanded .nodes-spatial-tools { flex-wrap: nowrap; }
+.nodes-expanded .nodes-spatial-tools label { white-space: nowrap; }
+.nodes-expanded .nodes-spatial-tools input#nodes-size, .nodes-expanded .nodes-spatial-tools input#nodes-color-size { width: 86px; min-width: 86px; }
+.nodes-expanded .nodes-spatial-tools .layout-switch { width: 470px; flex: 0 0 470px; }
+.nodes-expanded .nodes-controls { flex-wrap: nowrap; flex: 0 0 auto; }
+.nodes-expanded .nodes-timeline { width: clamp(80px, 8vw, 125px); margin-right: 0; }
+
+/* Full-screen Nodes: content and layout above, playback and readings beside the plot. */
+.nodes-expanded .result-toolbar { display: none; }
+.nodes-expanded .viz-grid > .nodes-card { grid-template-columns: 328px minmax(0, 1fr); grid-template-areas: 'heading heading' 'data plot'; }
+.nodes-expanded .nodes-heading > select { font-weight: 400; width: 132px; flex: 0 0 132px; min-height: 34px; font-size: 14px; padding: 5px 25px 5px 8px; }
+.nodes-expanded .nodes-heading > label { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; font-weight: 400; white-space: nowrap; }
+.nodes-expanded .nodes-heading > label select { width: 130px; min-height: 34px; padding: 5px 25px 5px 8px; font-size: 14px; }
+.nodes-expanded .nodes-heading > #nodes-expand { margin-left: auto; flex: 0 0 34px; }
+.nodes-expanded .nodes-data.nodes-activity-data { padding: 0 12px 0 0; border-left: 0; border-right: 1px solid var(--line); grid-template-rows: auto minmax(0, 1fr); column-gap: 8px; row-gap: 8px; }
+.nodes-expanded .nodes-sidebar-playback { grid-column: 1 / -1; margin: 0; display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 3px; }
+.nodes-expanded .nodes-sidebar-playback .nodes-timeline { flex: 0 0 100%; width: 100%; }
+.nodes-expanded .nodes-activity-scroll, .nodes-expanded .nodes-data > .activity-color-legend { grid-row: 2; }
+@media(max-width:700px) {
+ .nodes-expanded .viz-grid > .nodes-card { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(170px,1fr) minmax(150px,40%); grid-template-areas: 'heading' 'plot' 'data'; }
+ .nodes-expanded .nodes-data.nodes-activity-data { padding: 0; border-right: 0; }
+}
+
+/* Normal cards can be narrow even in a desktop viewport. */
+body:not(.nodes-expanded) .nodes-controls { flex-wrap: wrap; max-width: 100%; min-width: 0; }
+
+.nodes-expanded .nodes-heading > #nodes-expand { position: sticky; right: 0; z-index: 2; background: #fcfdf9; box-shadow: -8px 0 8px #fcfdf9; }
+
+/* Keep both activity-distance choices in one compact, stable-width control. */
+.layout-metric { display:inline-flex; flex:0 0 auto; border:1px solid var(--line); border-radius:8px; padding:2px; gap:2px; }
+.layout-metric button { min-height:28px; padding:3px 8px; font-size:12px; border:0; background:transparent; }
+.layout-metric button[aria-pressed="true"] { background:#dcebe2; color:#174e43; }
+#shortcuts-dialog { width:min(720px, calc(100vw - 32px)); max-width:720px; }
+.shortcut-list > div { grid-template-columns:130px minmax(0,1fr); }
+@media(max-width:600px) { .shortcut-list > div { grid-template-columns:100px minmax(0,1fr); } }
+
+/* Extra response analyses share the activity-layout control and sidebar status. */
+#response-layout { font-size: 12px; min-height: 30px; padding: 4px 23px 4px 7px; width: 170px; }
+.response-analysis-note { flex: 0 0 100%; font-size: 12px; line-height: 1.45; color: var(--muted); white-space: normal; }
+.response-analysis-note:empty { display: none; }
+
+/* Stable, compact controls: secondary sizing is a relative adjustment. */
+.node-size-stack { display:grid; gap:0; font-size:12px; }
+.nodes-spatial-tools .node-size-stack label { display:grid;grid-template-columns:64px 26px 78px;gap:3px;line-height:20px; }
+.nodes-expanded .nodes-spatial-tools input#nodes-size {width:78px;min-width:78px;height:20px;min-height:20px;margin:0;}
+.size-stepper { display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden; }
+.nodes-spatial-tools .size-stepper button { width:28px;min-height:20px;height:20px;padding:0;border:0;border-radius:0;background:var(--paper,#fafbf8);color:var(--green); }
+.nodes-spatial-tools .size-stepper #color-block-reset {width:20px;}
+.size-stepper button+button { border-left:1px solid var(--line)!important; }
+.size-stepper svg {width:18px;height:18px;vertical-align:middle;}
+#response-layout {width:118px;min-width:118px;}
+
+.probe-controls {display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:13px;}
+.probe-controls button {min-height:28px;padding:3px 8px;}
+#probe-mode {width:110px;min-height:30px;font-size:13px;padding:3px 20px 3px 6px;}
+.response-analysis-note {font-size:13px;}
+
+.response-metrics {width:100%;font-size:13px;margin:4px 0;}
+.response-relations {flex:0 0 100%;min-width:0;margin:3px 0;}
+.response-relations h4 {font-size:13px;font-weight:600;margin:0;padding:3px 0;}
+.response-relations-scroll {max-height:190px;overflow:auto;}
+.response-metrics thead {position:sticky;top:0;background:var(--paper,#fafbf8);z-index:1;}
+.response-metrics .node-id {white-space:nowrap;}
+.response-metrics caption {text-align:left;font-weight:600;padding:4px 0;}
+.response-metrics th,.response-metrics td {padding:3px 5px;text-align:right;font-variant-numeric:tabular-nums;}
+.response-metrics th:first-child,.response-metrics td:first-child {text-align:left;}
+.response-pair-dialog {width:min(1800px,calc(100vw - 48px));max-width:calc(100vw - 48px);max-height:90vh;overflow:auto;}
+.response-pair-dialog figure {margin:12px 0;}
+.response-pair-dialog canvas {width:100%;height:auto;}
+.response-pair-dialog p,.response-pair-dialog figcaption {font-size:14px;}
+.connectivity-matrix-card > h3 {display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.connectivity-matrix-card #save-matrix {min-height:28px;padding:3px 9px;font-size:12px;font-weight:500;background:transparent;white-space:nowrap;}
+.nodes-controls .edge-toggle, .nodes-spatial-tools .edge-toggle {width:30px;height:30px;min-height:30px;padding:3px;}
+
+.dialog-close {position:absolute;right:12px;top:10px;width:30px;height:30px;min-height:30px;padding:0;border:0;background:transparent;font-size:25px;font-weight:400;line-height:1;color:var(--ink);}
+.response-pair-dialog > h3 {padding-right:32px;}
+.response-pair-dialog canvas {aspect-ratio:720 / 220;}
+.compare-mode-title {flex-basis:100%;font-weight:600;}
+.analysis-stop {border:1px solid #b34236!important;background:#b34236;color:#fff;min-height:28px;padding:3px 10px;border-radius:7px;}
+
+.nodes-spatial-tools .node-size-stack .display-mode {width:24px;min-width:24px;height:22px;min-height:22px;padding:1px;border:1px solid var(--line);border-radius:5px;background:transparent;}
+.node-size-stack .display-mode svg {width:20px;height:18px;display:block;}
+.nodes-spatial-tools {gap:6px;}
+.nodes-information-bar {display:flex;align-items:center;justify-content:space-between;gap:12px;}
+.nodes-information-bar .nodes-inline-playback {margin-left:0;flex:0 0 auto;}
+.nodes-information-bar .plot-readout {margin-left:auto;min-width:0;}
+.nodes-data .nodes-information-bar .probe-fields {grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px;margin:0;}
+.nodes-information-bar .probe-fields > div {text-align:right;}
+.nodes-information-bar .nodes-inline-playback .nodes-transport {gap:5px;}
+
+.nodes-spatial-tools .node-size-stack label {text-align:right;}
+.covariance-matrix-card > h3 {display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.covariance-matrix-card #save-covariance {min-height:28px;padding:3px 9px;font-size:12px;font-weight:500;background:transparent;white-space:nowrap;}
+
+.response-pair-dialog figcaption {display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.response-pair-dialog figcaption button {min-height:26px;padding:2px 8px;font-size:12px;white-space:nowrap;}
+
+.response-window-switch {display:inline-flex;flex-shrink:0;padding:2px;gap:2px;border:1px solid var(--line);border-radius:7px;background:#f5f7f2;}
+.response-pair-dialog .response-window-switch button {border:0;border-radius:5px;background:transparent;color:var(--muted);min-width:64px;font-weight:400;}
+.response-pair-dialog .response-window-switch button[aria-pressed="true"] {background:#dcebe2;color:var(--green);font-weight:600;}
+
+.time-range.has-response-range {grid-template-columns:42px 108px 42px 30px 30px 30px;}
+.range-response {width:30px;min-width:30px;height:34px;min-height:34px;padding:4px;background:transparent;border:1px solid var(--line);border-radius:5px;}
+.range-response svg {width:22px;height:22px;display:block;}
+.range-response .quiet-tail {fill:transparent;}
+.range-response[aria-pressed="true"] .quiet-tail {fill:#666;}
+
+.field-grid .switch-field {display:flex;align-items:center;justify-content:space-between;}
+.field-grid .switch-field input {width:18px;min-height:18px;height:18px;accent-color:var(--green);}
+
+.chart-pin {flex:0 0 30px;width:30px;height:30px;min-height:30px;padding:5px;}
+.viz-card > h3 .chart-pin {margin-left:4px;}
+.cmp-plots {min-width:0;}
+
+.theory-inline-icon {display:inline-block;width:1.05em;height:1em;vertical-align:-.12em;line-height:1;white-space:nowrap;}
+.theory-inline-icon svg.ui-icon {display:block;width:100%;height:100%;}
+.theory-back-top {position:fixed;right:24px;bottom:24px;z-index:45;width:42px;height:42px;background:var(--paper,#fafbf8);box-shadow:0 2px 9px #203f3420;}
+.nodes-expanded .theory-back-top {display:none;}
+.theory {padding-bottom:56px;}
+@media(max-width:600px){.theory-back-top{right:14px;bottom:14px;}}
+
+.chart-title-group {display:inline-flex;align-items:center;gap:6px;min-width:0;}
+.time-range {grid-template-columns:var(--time-value-width,6ch) minmax(72px,108px) var(--time-value-width,6ch) 30px 30px;flex:0 1 auto;min-width:0;}
+.time-range.has-response-range {grid-template-columns:var(--time-value-width,6ch) minmax(72px,108px) var(--time-value-width,6ch) 30px 30px 30px;}
+.range-controls input.range-value[type=number][name] {width:100%;min-width:0;padding:4px 2px;}
+.dual-range,.view-controls .dual-range input[type=range] {width:100%;min-width:0;}
+
+.derived-timing {display:flex;gap:20px;color:#536b63;font-size:13px;}
+.derived-timing[hidden]{display:none;}
+.derived-timing output{display:block;font-variant-numeric:tabular-nums;color:#203c35;}
+
+.nodes-expanded .nodes-search {grid-area:plot;align-self:end;justify-self:end;position:relative;z-index:3;margin:12px;}
+.nodes-search > button {width:34px;height:34px;min-height:34px;padding:6px;background:#fffefa;border:1px solid var(--line);border-radius:8px;}
+#nodes-search-popup {position:absolute;right:0;bottom:44px;width:210px;padding:12px;border:1px solid var(--line);border-radius:10px;background:#fffefa;box-shadow:0 4px 18px #203b3526;}
+#nodes-search-popup[hidden] {display:none;}
+#nodes-search-popup label {display:flex;align-items:center;gap:10px;}
+#nodes-search-number {width:100%;min-width:0;}
+#nodes-search-status {display:block;color:#a74d2d;line-height:1.4;}
+#nodes-search-status:not(:empty) {margin-top:8px;}
+
+.layout-track {position:relative;}
+.layout-blocked-tip {position:absolute;left:calc(var(--layout-blocked-position)/4 * 100%);bottom:26px;transform:translateX(-70%);width:260px;max-width:70vw;padding:8px 10px;border:1px solid #c5d1ca;border-radius:8px;background:#fffef9;color:#254239;font-size:12px;line-height:1.45;box-shadow:0 2px 10px #203f3420;z-index:60;pointer-events:none;}
+.layout-blocked-tip {position:fixed;inset:auto;margin:0;transform:none;width:360px;max-width:calc(100vw - 32px);box-sizing:border-box;}
+/* Desktop: keep labels readable; move spatial controls to their own row before clipping. */
+@media(min-width:801px) and (max-width:1279px){
+ .nodes-expanded .nodes-heading{flex-wrap:wrap;overflow:visible;gap:8px;}
+ .nodes-expanded .nodes-heading>.nodes-spatial-tools{order:5;flex:1 1 100%;width:100%;min-width:0;flex-wrap:wrap;}
+ .nodes-expanded .nodes-spatial-tools .layout-switch{width:auto;flex:1 1 360px;min-width:310px;}
+ .nodes-expanded .nodes-heading>#nodes-expand{position:static;box-shadow:none;}
+ .nodes-expanded .nodes-spatial-tools #nodes-restore-layout[disabled]{display:none;}
+}

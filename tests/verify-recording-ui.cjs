@@ -81,10 +81,9 @@ const { chromium } = require("playwright");
     assert.equal(await page.locator("#nodes-activity-table tbody tr").count(), 12);
     assert.equal(await page.locator("#nodes-time").count(), 1);
     await page.keyboard.press("Escape");
-    await page.locator("#pin-reference").click();
+    await tab("traces");await page.locator('[data-pin-chart="traces"]').click();
     await update("observeMode", "gaussian");
     await tab("compare");
-    await page.locator('[data-cmp-focus="view"]').selectOption("traces");
     await page.locator('[data-cmp-focus="condition"]').selectOption("delta");
     assert.deepEqual(await page.evaluate(() => [qa.comparison.reference.recording.mode, qa.comparison.current.recording.mode]), ["orthogonal", "gaussian"]);
     const compared = await page.evaluate(() => {

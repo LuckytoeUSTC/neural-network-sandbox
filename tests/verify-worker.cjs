@@ -49,7 +49,7 @@ async function verify() {
       const reference = M.measure(saved, ids, options);
       const controller = new AbortController();
       let abortAt;
-      const pending = C.simulateAsync({ ...M.preset("random"), n: 96, m: 96, density: 1, total: 10000, dt: .25 }, controller.signal);
+      const pending = C.simulateAsync({ ...M.preset("random"), n: 96, m: 96, density: 1, total: 10000, dt: .5 }, controller.signal);
       setTimeout(() => { abortAt = performance.now(); controller.abort(); }, 60);
       try { await pending; throw new Error("Expected cancellation"); }
       catch (error) { if (error.name !== "AbortError") throw error; }
@@ -98,7 +98,7 @@ async function verify() {
     await page.locator("button[data-view=traces]").click();
     const oldTitle = await page.locator("#viz-wrap h3").first().textContent();
     await page.evaluate(() => {
-      const values = { model: "tanh", topology: "random", n: 96, m: 96, density: 1, gain: .7, total: 10000, dt: .25 };
+      const values = { model: "tanh", topology: "random", n: 96, m: 96, density: 1, gain: .7, total: 10000, dt: .5 };
       for (const [key, value] of Object.entries(values)) {
         const input = document.getElementById(key);
         input.value = value;
@@ -113,8 +113,8 @@ async function verify() {
     await page.locator("#run").click();
     await page.waitForFunction(() => document.querySelector("#run").dataset.state === "running");
     await page.locator("button[data-view=connectivity]").click();
-    await page.locator("#inspect-node").selectOption("2");
-    assert.match(await page.locator(".connectivity-data").textContent(), /Neuron 3/);
+    await page.locator("#graph-mode").selectOption("baseline");
+    assert.equal(await page.locator("#graph-mode").inputValue(), "baseline");
     await page.waitForTimeout(300);
     await page.locator("#run").click();
     await page.waitForFunction(() => document.querySelector("#run").dataset.state === "stopped");

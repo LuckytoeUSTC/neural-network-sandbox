@@ -2,16 +2,17 @@
   "use strict";
 
   // Comparison is a view over completed runs. It never simulates or edits a run.
-  function render({ root, controls, reference, current, state = {}, labels = {}, gifFrameInterval = () => 20, onExportReference, onInfo, onViewChange }) {
+  function render({ root, controls, reference, current, state = {}, labels = {}, gifFrameInterval = () => 20, onExportReference, onUnpin, onInfo, onViewChange, onConditionChange }) {
     const V = globalThis.NeuroViz, M = globalThis.NeuroModel, UI = globalThis.NeuroUI;
     const charts = new Set();
     let disposed = false, events = null;
     let sharedValueRange, timeRange, duration = 0, timeStep = 1, playButton, timeDisplay;
     let graphUpdates = [], graphExports = [], colorScales = {};
     const scaleCache = new Map();
+    const measures = new Map();
     let additionalInfo = "";
     root.classList.add("neuro-compare");
-    if (!["connectivity", "traces"].includes(state.view)) state.view = "connectivity";
+    state.view = reference?.chartKind || state.view || "connectivity";
     if (!["baseline", "stimulated", "delta", "overlay"].includes(state.condition)) state.condition = "stimulated";
     if (!["structure", "baseline", "stimulated", "delta"].includes(state.graphMode)) state.graphMode = "stimulated";
     if (!Number.isFinite(state.time)) state.time = 0;
@@ -45,7 +46,7 @@
         input.append(option);
       }
       input.value = String(value);
-      listen(input, "change", () => action(input.value));
+      listen(input, "change", () => { action(input.value); input.blur(); });
       wrap.append(name, input);
       return wrap;
     }
@@ -53,6 +54,7 @@
       if (["view", "graphMode"].includes(key)) state.playing = false;
       state[key] = value;
       if (key === "condition") state.showInput = value !== "baseline";
+      if (["condition", "graphMode"].includes(key)) onConditionChange?.(value);
       if (key === "view") onViewChange?.();
       draw();
     }
@@ -72,9 +74,10 @@
     }
     function selectedIds(side, run) {
       const available = idsFor(run), key = side + "Ids";
-      let ids = (state[key] ?? available.slice(0, 8)).filter(id => available.includes(id));
-      if (!ids.length) ids = available.slice(0, 8);
-      state[key] = ids; return ids;
+      // Only explicit selections are stored; the default follows the full readout.
+      const ids = state[key]?.filter(id => available.includes(id));
+      state[key] = ids?.length ? ids : null;
+      return state[key] ?? available;
     }
     function valueAt(run, condition, point, id) {
       const offset = point * run.result.config.n + id;
@@ -155,6 +158,7 @@
     }
     function tracePlot(side, run, plots) {
       const { config, baseline } = run.result, selected = selectedIds(side, run);
+      if (timeRange[1] > config.total || timeRange[0] >= config.total) { plots.append(el("p", "The pinned time interval is outside this run. Pin a shared interval to compare.", "cmp-empty")); return; }
       const last = Math.min(baseline.points - 1, Math.floor(baseline.data.length / config.n) - 1);
       if (last < 1) { plots.append(el("p", "At least two recorded samples are needed for a trace.", "cmp-empty")); return; }
       const noun = run.recording?.projected ? "Channel" : "Neuron";
@@ -173,12 +177,71 @@
       const secondarySeries = run.result.input.length ? [{ color: V.palette[2], label: "Stimulus input", at: inputAt, stairs: true, width: 3.2 }] : [];
       const first = Math.max(0, Math.min(last - 1, Math.round(timeRange[0] / config.sample)));
       const end = Math.max(first + 1, Math.min(last, Math.round(timeRange[1] / config.sample)));
-      attach(V.lines({ title: run.recording?.projected ? (config.model === "lif" ? "Projected voltage (mV)" : "Projected activity") : config.model === "lif" ? (state.condition === "delta" ? "Difference (mV)" : "Membrane potential (mV)") : "Activity (dimensionless)",
+      attach(V.lines({ title: run.recording?.projected ? (config.model === "lif" ? "Projected voltage (mV)" : "Projected activity") : config.model === "lif" ? (state.condition === "delta" ? "Difference (mV)" : "Membrane potential (mV)") : "Activity curves",
+        traceReadout: true, highlighted: state[side + "Highlight"] || [], onHighlight: values => { state[side + "Highlight"] = values; },
         series, first, last: end, step: config.sample, height: 320, valueRange: sharedValueRange, timeRange,
         secondarySeries, secondaryStep: config.dt, secondaryVisible: state.showInput ?? true, fullLast: last,
-        secondaryLabel: config.model === "lif" ? "Input (pA)" : "Input (dimensionless)",
+        secondaryLabel: config.model === "lif" ? "Input (pA)" : "Input",
         bands: state.condition === "baseline" ? [] : run.result.input,
         reference: config.model === "lif" && !run.recording?.projected && state.condition !== "delta" ? config.threshold : 0 }), plots);
+    }
+    function signature(run) {
+      const spiking = run.result.config.model === "lif";
+      return [state.view, spiking ? "voltage" : "activity", state.view === "connectivity" || state.view === "matrix" ? "network" : run.recording?.projected ? "projected" : "neurons"].join(":");
+    }
+    function chartTitle(run) {
+      const spike = run.result.config.model === "lif", projected = run.recording?.projected;
+      return ({ connectivity: "Nodes", matrix: "Connectivity matrix J", "cov-matrix": "Recorded covariance matrix", "cov-spectrum": "Covariance eigenvalues",
+        traces: projected ? (spike ? "Projected voltage" : "Projected activity curves") : spike ? "Membrane potential" : "Activity curves",
+        activity: spike && !projected ? "Spike raster" : "Activity heatmap", population: spike ? "Mean firing rate" : "Mean activity" })[state.view];
+    }
+    function measured(run) {
+      const key = run === reference ? "reference" : "current";
+      if (!measures.has(key)) {
+        const s = reference.settings;
+        measures.set(key, M.measure(run.result, idsFor(run), {start:s.covFirst,end:s.covLast,window:s.window,kind:s.covKind,condition:state.condition,recording:run.recording}));
+      }
+      return measures.get(key);
+    }
+    function genericPlot(run, plots) {
+      const {result, recording} = run, {config, baseline, stimulated, network} = result;
+      const settings = reference.settings, ids = idsFor(run), spike = config.model === "lif";
+      const first = Math.round(state.first / config.sample), last = Math.round(state.last / config.sample);
+      if (!["matrix", "cov-matrix", "cov-spectrum"].includes(state.view) && (state.first < 0 || state.last > config.total || first >= last)) throw new Error("The pinned time interval is outside this run. Pin a shared interval to compare.");
+      const read = (condition, p, id, counts = false) => {
+        const stride = recording?.projected ? recording.m : config.n, field = counts ? "counts" : "data";
+        const source = recording?.projected ? recording : result;
+        const a = source.baseline[field][p * stride + id], b = source.stimulated[field][p * stride + id];
+        return condition === "delta" ? b - a : condition === "baseline" ? a : b;
+      };
+      if (state.view === "matrix") {
+        attach(V.matrix({title: chartTitle(run), data: network.weights, colorScale: Math.max(reference.result.network.maxAbs, current?.result.network.maxAbs || 0), labels: network.order.map(id=>String(id+1)), unit: spike ? " nS" : ""}), plots); return;
+      }
+      if (state.view.startsWith("cov-")) {
+        const options = {start: settings.covFirst, end: settings.covLast, window: settings.window, kind: settings.covKind, condition: state.condition, recording};
+        const measurement = measured(run);
+        let other; try { other = measured(run === reference ? current : reference); } catch { other = measurement; }
+        const maximum = Math.max(measurement.spectrum[0] || 0, other.spectrum[0] || 0);
+        let colorScale=0; for(const m of [measurement,other]) for(const row of m.matrix) for(const value of row) colorScale=Math.max(colorScale,Math.abs(value));
+        attach(state.view === "cov-spectrum" ? V.spectrum(measurement.spectrum, maximum) : V.matrix({title: chartTitle(run), data: measurement.matrix, colorScale, labels: ids.map(id=>String(id+1)), direction:false, valueLabel:"Covariance", pairLabel: recording?.projected ? "Channel pair" : "Neuron pair"}), plots); return;
+      }
+      const conditions = state.condition === "overlay" ? ["baseline", "stimulated"] : [state.condition];
+      if (state.view === "activity") {
+        if (spike && !recording?.projected && !["baseline", "stimulated"].includes(state.condition)) throw new Error("Spike raster requires Baseline or Stimulus.");
+        attach(V.activity({ title:chartTitle(run), count:ids.length, labels:ids.map(id=>String(id+1)), rowLabel:recording?.projected ? "Channel" : "Neuron", valueLabel:spike ? "V (mV)" : "Activity", first,last,step:config.sample,fullLast:baseline.points-1,
+          value:(p,i)=>read(state.condition,p,ids[i]), events:spike&&!recording?.projected ? ids.map(id=>(state.condition === "baseline" ? baseline : stimulated).spikes[id]) : null,
+          bands:state.condition === "baseline" ? [] : result.input}),plots); return;
+      }
+      const groups = settings.groups && !recording?.projected ? network.groupNames.map((name,g)=>[name,ids.filter(id=>network.group[id]===g)]).filter(([,ids])=>ids.length) : [["Recorded population",ids]];
+      const width = Math.max(1,Math.round(settings.window/config.sample)), dt=spike?width*config.sample:config.sample;
+      const points=spike?Math.floor((last-first)/width):last-first+1;
+      if(points<2) throw new Error("At least two complete windows are required.");
+      const series=groups.flatMap(([name,cells],i)=>conditions.map(condition=>({label:name+(conditions.length>1?" "+condition:""),group:name,color:V.palette[i%V.palette.length],dash:condition==="baseline"&&conditions.length>1,at:p=>{
+        if(!spike)return cells.reduce((sum,id)=>sum+read(condition,p,id),0)/cells.length;
+        let sum=0;for(let k=1;k<=width;k++)for(const id of cells)sum+=read(condition,first+p*width+k,id,true);
+        return sum*1000/dt/cells.length;
+      }})));
+      attach(V.lines({title:chartTitle(run)+(spike?" (Hz)":""),series,first:spike?0:first,last:spike?points-1:last,step:dt,timeOffset:spike?first*config.sample+dt/2:0,reference:0,traceReadout:true,bands:state.condition==="baseline"?[]:result.input}),plots);
     }
     function refreshTraces() {
       comparisonRanges();
@@ -276,6 +339,8 @@
         controls.append(UI.neuronInput({ available: observed, selected: selectedIds(side, run), focusKey: side + "-neurons", noun: run.recording?.projected ? "Channel" : "Neuron",
           onChange: ids => { state[side + "Ids"] = ids; refreshTraces(); } }));
         tracePlot(side, run, plots);
+      } else if (state.view !== "connectivity") {
+        try { genericPlot(run, plots); } catch (error) { plots.append(el("p", error.message, "cmp-empty")); }
       } else {
         const key = side + "Node";
         state[key] = Math.max(0, Math.min(config.n - 1, state[key]));
@@ -283,13 +348,19 @@
           state[key], value => update(key, Number(value)), side + "-node"));
         const shade = state.graphMode !== "structure", { center = 0, scale = 1 } = colorScales[side] ?? {};
         const point = () => Math.max(0, Math.min(result.baseline.points - 1, Math.round(state.time / config.sample)));
-        const graph = V.graph({ result, observed: run.recording?.projected ? [] : observed, selected: state[key], onlySelected: Boolean(state.focusEdges),
+        const graph = V.graph({ result, observed: run.recording?.projected ? [] : observed, selected: state[key], onlySelected: state.edgeMode === "selected", hideEdges: state.edgeMode === "none",
           activity: shade ? id => valueAt(run, state.graphMode, point(), id) - center : null, scale,
+          positions: reference.settings?.positions?.length === config.n ? reference.settings.positions : null,
+          fitToLayout: Boolean(reference.settings?.positions?.length === config.n),
+            isolatedNodes: reference.settings?.isolatedNodes || [],
+            excludedNodes: reference.settings?.excludedNodes || [],
+          nodeSize: reference.settings?.nodeSize || 1, territory: Boolean(reference.settings?.territory), colorBlockSize: reference.settings?.colorBlockSize || 1,
           select: (id, focusGraph) => {
             state[key] = id;
             draw(focusGraph ? side + "-graph" : undefined);
           }
         });
+        if (reference.settings?.radii) graph.setResponseRadii(side === "reference" ? reference.settings.radii : NeuroResponse.strength(result).radii);
         const canvas = graph.querySelector("canvas");
         if (canvas) {
           canvas.dataset.cmpFocus = side + "-graph";
@@ -298,7 +369,7 @@
         attach(graph, plots);
         graphExports.push({ graph, title: `${title} · ${state.graphMode === "delta" ? "Difference" : state.graphMode === "baseline" ? "Baseline" : "Stimulus"}`, center, scale, unit: config.model === "lif" ? "mV" : "" });
         {
-          const probe = V.fieldsReadout(["Neuron", config.model === "lif" ? "V (mV)" : "Activity"]);
+          const probe = V.fieldsReadout(["Neuron", config.model === "lif" ? (state.graphMode === "delta" ? "ΔV (mV)" : "V (mV)") : "Activity"]);
           V.linkProbe(graph, probe);
           if (!shade) { probe.style.visibility = "hidden"; probe.setAttribute("aria-hidden", "true"); }
           const formatActivity = V.numericFormat(center - scale, center + scale);
@@ -329,8 +400,15 @@
         return;
       }
       const toolbar = el("div", undefined, "cmp-toolbar");
+      if (current?.result && signature(reference) !== signature(current)) {
+        (controls || root).append(actions);
+        root.append(el("p", `Cannot compare ${chartTitle(reference)} with ${chartTitle(current)}. Pin matching chart types and readout quantities.`, "cmp-empty"));
+        if (onUnpin) actions.append(button("Unpin", onUnpin, "unpin"));
+        differences(root); return;
+      }
       const sameUnits = comparisonRanges();
-      toolbar.append(select("View", { connectivity: "Connectivity", traces: "Traces" }, state.view, value => update("view", value), "view"));
+      toolbar.append(el("strong", chartTitle(reference)));
+      if (onUnpin) actions.append(button("Unpin", onUnpin, "unpin"));
       if (state.view === "connectivity") {
         toolbar.append(select("", { structure: reference.recording?.projected || current?.recording?.projected ? "Structure" : "Recording", baseline: "Baseline", stimulated: "Stimulus", delta: "Difference" }, state.graphMode,
           value => update("graphMode", value), "activity"));
@@ -339,9 +417,10 @@
           playButton = button("", playback.toggle, "play");
           playButton.dataset.activityTransport = "true";
           listen(playButton, "step-frame", event => playback.step(event.detail));
+          listen(playButton, "reset-frame", () => playback.seek(0));
           timeDisplay = el("output", `${V.number(state.time, 8)} ms`, "cmp-time"); timeDisplay.setAttribute("aria-label", "Comparison time");
           const gif = NeuroGIF.control({
-            filename: "comparison-activity.gif", signal: events.signal, plan: () => NeuroGIF.framePlan(duration, gifFrameInterval(), timeStep, state.playbackSpeed || 1),
+            filename: () => NeuroExport.name("comparison-activity.gif", current.result.config, { layout: "compare-" + (reference.settings?.layoutMode || "preset"), condition: state.graphMode, speed: state.playbackSpeed || 1, interval: gifFrameInterval(), reference: {config:reference.result.config,settings:reference.settings}, state }, current.result.exportPreset), signal: events.signal, plan: () => NeuroGIF.framePlan(duration, gifFrameInterval(), timeStep, state.playbackSpeed || 1),
             beforeStart: playback.pause,
             renderFrame: fraction => {
               const previous = state.time;
@@ -357,8 +436,8 @@
           playbackLabel(); transport.append(gif, speed, playButton, timeDisplay); toolbar.append(transport);
           if (state.graphMode === "structure") { transport.style.visibility = "hidden"; playButton.disabled = true; }
         }
-      } else {
-        toolbar.append(select("", { baseline: "Baseline", stimulated: "Stimulus", delta: "Difference", overlay: "Baseline + Stimulus" }, state.condition,
+      } else if (!["matrix", "cov-matrix", "cov-spectrum"].includes(state.view)) {
+        toolbar.append(select("", state.view === "activity" ? (reference.result.config.model === "lif" && !reference.recording?.projected ? {baseline:"Baseline",stimulated:"Stimulus"} : {baseline:"Baseline",stimulated:"Stimulus",delta:"Difference"}) : { baseline: "Baseline", stimulated: "Stimulus", delta: "Difference", overlay: "Baseline + Stimulus" }, state.condition,
           value => update("condition", value), "condition"));
       }
       if (state.view === "traces") { const reserve = el("div", undefined, "cmp-transport transport-placeholder"); reserve.setAttribute("aria-hidden", "true"); toolbar.append(reserve); }
@@ -377,7 +456,7 @@
       sidePanel("current", current, grid);
       additionalInfo = ""; differences(root);
       const difference = (state.view === "traces" ? state.condition : state.graphMode) === "delta" ? "Difference = Stimulus − Baseline within each run." : "";
-      onInfo?.([explanation, difference, additionalInfo].filter(Boolean).join("\n\n"));
+      onInfo?.([!["traces", "connectivity"].includes(state.view) ? "Both panels use the pinned chart type and analysis settings. " + identity : explanation, difference].filter(Boolean).join("\n\n"));
       if (state.playing && state.view === "connectivity" && state.graphMode !== "structure") playback.start();
       if (restore) {
         const target = [...root.querySelectorAll("[data-cmp-focus]"), ...controls?.querySelectorAll("[data-cmp-focus]") || []].find(node => node.dataset.cmpFocus === restore);

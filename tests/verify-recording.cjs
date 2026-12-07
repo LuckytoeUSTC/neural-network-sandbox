@@ -156,6 +156,23 @@ check("public API and coordinate-selection compatibility", () => {
   assert.throws(() => M.validate({ ...c, m: 13, observeMode: "gaussian" }), /exceed|channels|size/i);
 });
 
+check("all-neuron recording follows network size and preserves saved activity", () => {
+  const c = config({ n: 12, m: 3, observeMode: "all" });
+  assert.equal(c.m, 12);
+  const result = M.simulate(c), before = Array.from(result.baseline.data);
+  const recording = M.record(result, { ...c, m: 2 });
+  assert.equal(recording.projected, false);
+  assert.equal(recording.m, 12);
+  assert.deepEqual(recording.ids, range(12));
+  matrixNear(recording.weights, identity(12), "all-neuron identity readout");
+  assert.deepEqual(Array.from(result.baseline.data), before);
+  for (const n of [5, 18]) {
+    const resized = M.validate({ ...c, n });
+    assert.equal(resized.m, n);
+    assert.deepEqual(M.chooseObservations(resized, M.buildNetwork(resized)), range(n));
+  }
+});
+
 check("random neuron sampling is reproducible and without replacement", () => {
   const n = 11, m = 4, trials = 512, hits = Array(n).fill(0);
   const c = config({ n, m, observeMode: "random" }), network = M.buildNetwork(c);
